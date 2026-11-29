@@ -1,0 +1,4 @@
+reports/*.html
+reports/*.json
+.DS_Store
+CLAUDE.md
