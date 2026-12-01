@@ -277,7 +277,7 @@ Because the query runs a raw `SELECT`, I can bolt a `UNION SELECT` onto it and r
 A UNION injection that returns rows from the Users table through the product search. The columns have to line up with the products query, so the payload pads the right number of columns and pulls `email` and `password`:
 
 ```
-http://localhost:3000/rest/products/search?q=qwert%27))%20UNION%20SELECT%20id,email,password,4,5,6,7,8,9%20FROM%20Users--
+http://localhost:3000/rest/products/search?q=qwert%27))%20UNION%20SELECT%20id,email,password,4,5,6,7,8,9,10%20FROM%20Users--
 ```
 
 The response comes back with user emails and MD5 password hashes in place of product fields. (Exact column count can shift between Juice Shop versions; if it errors, add or drop a trailing number until the counts match.)
