@@ -18,4 +18,6 @@ Day 2 turned two of these from "could happen" into "does happen" on the local in
 - **Spoofing (login):** confirmed. The login form is SQL-injectable, so I can sign in as admin with no password. See F-01 in `findings.md`. The "first idea for a fix" (strong hashing, rate limiting) still holds, but the real fix is parameterised queries.
 - **Tampering / Elevation (client side):** confirmed as XSS. The product search renders attacker HTML in the victim's browser, which lets an attacker run script as that user. See F-02 in `findings.md`.
 
-Still to confirm later in the week: broken access control on the admin area (Day 3), and the server-side SQL injection in the search route.
+- **Information disclosure / Elevation (access control):** confirmed on Day 3. Any logged-in user can list every account via `GET /api/Users` (F-03), read other users' baskets by changing an id (F-04, an IDOR), and the admin page is gated only in the browser (F-05). The search route is also SQL-injectable server-side and dumps the database (F-06). All of it comes down to one thing: authorization has to be enforced on the server, per request, not trusted to the client.
+
+Still to confirm later in the week: writing/injecting data (not just reading), and whether the login token itself can be forged.

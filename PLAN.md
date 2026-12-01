@@ -1,25 +1,27 @@
 # Week plan
 
-## Run this (Day 2 — needs Docker and a browser, so it runs on my Mac)
+## Run this on my Mac (needs Docker + a browser)
 
-The writeups, the exploit script and the threat-model update are already done. These steps bring the lab up and capture the proof. Run them from this folder with Docker Desktop open.
+The writeups, scripts and threat-model updates are done. These steps bring the lab up and capture the proof. Run from this folder with Docker Desktop open.
 
 ```bash
-# 1. start the vulnerable shop
-docker compose up -d juice-shop
-#    wait ~20s, then check it's up: open http://localhost:3000
+# start the vulnerable shop
+docker compose up -d juice-shop            # then open http://localhost:3000
 
-# 2. first ZAP baseline scan (passive). report lands in reports/
+# day 2 - first passive scan (report lands in reports/)
 ./scripts/zap-baseline.sh
 
-# 3. prove F-01: SQL injection login bypass (should print "logged in ... as admin@juice-sh.op")
+# day 2 - login SQLi bypass (should log in as admin@juice-sh.op)
 ./scripts/exploit-login-sqli.sh
+
+# day 3 - broken access control: list all users, read a stranger's basket, UNION-dump the db
+./scripts/exploit-access-control.sh
 ```
 
-Then do the two things a script can't, and screenshot each into `reports/`:
-
-- **F-01 in the UI:** on the login page enter email `' OR 1=1--` and any password → logged in as admin. Screenshot it.
-- **F-02 XSS:** in the search box type  `<iframe src="javascript:alert('xss')">`  and run the search → an alert pops. Screenshot it. (Same thing via URL: `http://localhost:3000/#/search?q=<iframe src="javascript:alert('xss')">`.)
+Screenshots to grab into `reports/` (the things a script can't show):
+- **F-01** login page: email `' OR 1=1--`, any password -> logged in as admin.
+- **F-02** search box: `<iframe src="javascript:alert('xss')">` -> alert pops.
+- **F-05** open `http://localhost:3000/#/administration` while logged in -> the user list / feedback admin page.
 
 When done: `docker compose down`.
 
@@ -30,7 +32,7 @@ Goal: by the end of the week, a public repo with a working lab, a threat model, 
 - [x] Day 1: set up the repo, Docker setup, threat model draft
 - [x] Day 2 (start): run Juice Shop and the first ZAP scan
 - [x] Day 2: first exploits (SQL injection on login, XSS in search), write them up in findings.md
-- [ ] Day 3: broken access control and the admin area, CVSS score for every finding
+- [x] Day 3: broken access control and the admin area, CVSS score for every finding
 - [ ] Day 4: Semgrep and ZAP in GitHub Actions, block the build on high-severity findings
 - [ ] Day 5: fixes: how each weakness is prevented, with code examples
 - [ ] Day 6: change one thing myself, without AI (interview story)

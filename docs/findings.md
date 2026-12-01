@@ -8,6 +8,10 @@ CVSS scores are CVSS v3.1. I link each finding to the 2021 OWASP Top 10.
 |---|---|---|---|---|
 | F-01 | SQL injection in login lets me sign in as admin | A03:2021 Injection | 9.8 | Critical |
 | F-02 | Reflected/DOM XSS in the product search | A03:2021 Injection | 6.1 | Medium |
+| F-03 | Any logged-in user can list every user via `GET /api/Users` | A01:2021 Broken Access Control | 6.5 | Medium |
+| F-04 | Basket IDOR: read any user's basket via `GET /rest/basket/{id}` | A01:2021 Broken Access Control | 4.3 | Medium |
+| F-05 | Admin area is gated only by a client-side route guard | A01:2021 Broken Access Control | 7.1 | High |
+| F-06 | UNION SQL injection in product search reads the whole database | A03:2021 Injection | 7.5 | High |
 
 ---
 
@@ -129,5 +133,168 @@ Defense in depth: a `Content-Security-Policy` header that blocks inline script, 
 
 ---
 
-## Lead for Day 3
-The search box is also injectable on the **server** side — `routes/search.ts` pastes the `q` value straight into a `SELECT ... FROM Products` query, which opens a UNION-based SQL injection that can read the users table. I'll write that up with the broken-access-control findings on Day 3.
+## F-03 — Any logged-in user can list every user (`GET /api/Users`)
+
+**OWASP:** A01:2021 – Broken Access Control
+**CVSS v3.1:** 6.5 (Medium) — `AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N`
+**Where:** `GET /api/Users`, route wiring in `server.ts`
+
+### What's wrong
+The users endpoint is protected like this:
+
+```ts
+app.get('/api/Users', security.isAuthorized())
+```
+
+`isAuthorized()` only checks that the request carries a valid login token. It does **not** check that the user is an admin. So any registered customer can call this and get the whole user table back — every email and every password hash.
+
+### How I exploited it
+Log in as a normal user (register one, or use the F-01 bypass), grab the token, then:
+
+```bash
+curl -s http://localhost:3000/api/Users -H "Authorization: Bearer $TOKEN" | head -c 600
+```
+
+The response lists all users with their `email` and `password` fields. The passwords are MD5 hashes (see `lib/insecurity.ts`: `hash = md5`), which crack in seconds with a wordlist. So this isn't just "names leaked" — it's every account's credentials.
+
+**Evidence to capture:** the JSON response showing more than one user, with email and password-hash fields. Save under `reports/`.
+
+### Why it matters
+A regular customer should only ever see their own account. Here anyone who can log in reads everyone's data, and weak hashing turns that into full account takeover. Authenticated but no admin role needed, read-only, high confidentiality impact — 6.5.
+
+### Fix
+Check the role on the server, not just that someone is logged in. The endpoint should require an admin:
+
+```ts
+// only admins may list users
+app.get('/api/Users', security.isAuthorized(), security.denyUnlessRole('admin'))
+```
+
+Better still, don't expose a raw "list all users" endpoint to the product at all, and never return the password field from the API. Store passwords with bcrypt/argon2, not MD5.
+
+---
+
+## F-04 — Basket IDOR: read any user's basket (`GET /rest/basket/{id}`)
+
+**OWASP:** A01:2021 – Broken Access Control
+**CVSS v3.1:** 4.3 (Medium) — `AV:N/AC:L/PR:L/UI:N/S:U/C:L/I:N/A:N`
+**Where:** `GET /rest/basket/:id`, server code in `routes/basket.ts`
+
+### What's wrong
+The handler looks the basket up by the id in the URL and returns it, with no check that the basket belongs to the person asking:
+
+```ts
+const id = req.params.id
+const basket = await BasketModel.findOne({ where: { id }, include: [...] })
+res.json(utils.queryResultToJson(basket))
+```
+
+The route requires a login (`app.use('/rest/basket/:id', security.isAuthorized())`), but a login isn't ownership. This is an Insecure Direct Object Reference: the id is a straight database key an attacker can change.
+
+### How I exploited it
+Logged in as my own user, my basket is say id 6. I just ask for a different number:
+
+```bash
+curl -s http://localhost:3000/rest/basket/1 -H "Authorization: Bearer $TOKEN"
+```
+
+I get basket 1 back — someone else's basket — even though it isn't mine. Walking the ids reveals what other customers are buying.
+
+**Evidence to capture:** my own basket id from the app, then a response for a different id that isn't mine. Save under `reports/`.
+
+### Why it matters
+It leaks other customers' activity. Lower impact than the user dump (a basket is just products, so confidentiality is Low and there's no write), which is why it's 4.3 rather than higher — but it's the same root cause as F-03 and a textbook IDOR.
+
+### Fix
+Compare the basket's owner to the logged-in user, server-side:
+
+```ts
+const basket = await BasketModel.findOne({ where: { id } })
+if (!basket || basket.UserId !== req.user.id) {
+  return res.status(403).json({ error: 'Forbidden' })
+}
+```
+
+The general rule: every request that names an object by id must prove the caller is allowed that specific object, not just that they're logged in.
+
+---
+
+## F-05 — The admin area is gated only in the browser
+
+**OWASP:** A01:2021 – Broken Access Control
+**CVSS v3.1:** 7.1 (High) — `AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:L/A:N`
+**Where:** `#/administration` route, guard in `frontend/src/app/app.guard.ts`
+
+### What's wrong
+Access to the admin page is decided by an Angular route guard that reads the JWT and checks the role **in the browser**:
+
+```ts
+canActivate () {
+  const payload = this.loginGuard.tokenDecode()   // decodes the token client-side
+  if (payload?.data && payload.data.role === roles.admin) {
+    return true
+  }
+  ...
+}
+```
+
+A guard that runs on the client is a UI convenience, not a security control. The browser is the attacker's machine. The only thing that actually protects admin data is whether the server enforces the role on each endpoint — and as F-03 shows, it often doesn't.
+
+### How I exploited it
+Two ways, and both are the same lesson:
+
+1. **Skip the UI entirely.** The admin screen just calls `GET /api/Users` and the feedback endpoints. As F-03 showed, a non-admin token is enough to hit those directly with curl. The "admin only" page is decoration.
+2. **Reach the page in the browser.** Because the decision is client-side, a user who tampers with the front-end state (or whose token carries the role) loads `#/administration` and sees the user list and all feedback, including the ability to delete feedback.
+
+**Evidence to capture:** the `#/administration` page rendered with the user list / feedback visible, and/or the direct API calls from F-03 working with a non-admin token. Save under `reports/`.
+
+### Why it matters
+This is the "admin area" half of Day 3: the app trusts the client to enforce who is an admin. It exposes the full user list (high confidentiality) and lets feedback be deleted (low integrity) — 7.1. It shares a root cause with F-03: authorization has to live on the server.
+
+### Fix
+Keep the client guard for UX if you like, but enforce the real check server-side on every admin endpoint with a role middleware (see F-03's `denyUnlessRole('admin')`). Put the role in the token at login, verify the token's signature on the server, and read the role from the verified token — never from anything the browser can set.
+
+---
+
+## F-06 — UNION SQL injection in product search reads the whole database
+
+**OWASP:** A03:2021 – Injection
+**CVSS v3.1:** 7.5 (High) — `AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N`
+**Where:** `GET /rest/products/search?q=...`, server code in `routes/search.ts`
+
+### What's wrong
+This is the server-side injection I flagged on Day 2. The search term is pasted straight into the SQL text:
+
+```ts
+models.sequelize.query(
+  `SELECT * FROM Products WHERE ((name LIKE '%${criteria}%' OR description LIKE '%${criteria}%') AND deletedAt IS NULL) ORDER BY name`
+)
+```
+
+Because the query runs a raw `SELECT`, I can bolt a `UNION SELECT` onto it and read any table, not just products. No login needed — search is public.
+
+### How I exploited it
+A UNION injection that returns rows from the Users table through the product search. The columns have to line up with the products query, so the payload pads the right number of columns and pulls `email` and `password`:
+
+```
+http://localhost:3000/rest/products/search?q=qwert%27))%20UNION%20SELECT%20id,email,password,4,5,6,7,8,9%20FROM%20Users--
+```
+
+The response comes back with user emails and MD5 password hashes in place of product fields. (Exact column count can shift between Juice Shop versions; if it errors, add or drop a trailing number until the counts match.)
+
+**Evidence to capture:** the search response containing user emails / password hashes. Save under `reports/`.
+
+### Why it matters
+Unauthenticated, low effort, and it dumps the entire database including credentials — that's why it's 7.5 even though it's read-only. It's the same bug class as F-01 (string-built SQL) in a different place, which makes the fix a one-liner pattern applied everywhere.
+
+### Fix
+Same as F-01 — never concatenate input into SQL. Use a bound parameter:
+
+```ts
+models.sequelize.query(
+  'SELECT * FROM Products WHERE (name LIKE :q OR description LIKE :q) AND deletedAt IS NULL ORDER BY name',
+  { replacements: { q: `%${criteria}%` }, type: QueryTypes.SELECT }
+)
+```
+
+The `:q` value is sent to the database as data, so a `UNION SELECT` in it is treated as a literal search string, not as SQL.
