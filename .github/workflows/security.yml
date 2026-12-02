@@ -1,0 +1,121 @@
+name: security checks
+
+# runs static analysis (semgrep) and a dynamic scan (zap) on every push and
+# pull request, plus once a week to catch newly disclosed issues. the build is
+# blocked when either tool reports a high-severity finding.
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 6 * * 1'
+
+# least privilege: jobs only get what they need, granted per job below.
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # static analysis: reads the source and flags risky patterns (string-built
+  # sql, bypassed sanitizers, etc). this is where the day-2/3 findings live.
+  semgrep:
+    name: semgrep (sast)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write   # upload findings to the Security tab
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: install semgrep
+        run: pip install semgrep==1.90.0
+
+      # scan with the owasp top ten + js/ts rulesets. write every finding to
+      # sarif; don't fail here so the results still upload if there are hits.
+      - name: scan
+        run: |
+          semgrep scan \
+            --config p/owasp-top-ten \
+            --config p/javascript \
+            --config p/typescript \
+            --sarif --output semgrep.sarif \
+            --metrics off
+        continue-on-error: true
+
+      - name: upload findings
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: semgrep.sarif
+          category: semgrep
+
+      # the gate: high severity in sarif is level "error". any of those blocks.
+      - name: block on high severity
+        run: |
+          n=$(jq '[.runs[].results[] | select(.level=="error")] | length' semgrep.sarif)
+          echo "high-severity semgrep findings: $n"
+          if [ "$n" -gt 0 ]; then
+            echo "blocking the build on high-severity static findings"
+            exit 1
+          fi
+
+  # dynamic scan: runs the app and probes it from the outside. baseline is a
+  # passive scan, so it catches misconfig and missing headers (owasp a05).
+  zap:
+    name: zap (dast baseline)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    services:
+      juice-shop:
+        image: bkimminich/juice-shop:latest
+        ports:
+          - 3000:3000
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: wait for juice shop
+        run: |
+          for i in $(seq 1 40); do
+            if curl -sf http://localhost:3000/rest/admin/application-version >/dev/null; then
+              echo "juice shop is up"; exit 0
+            fi
+            sleep 5
+          done
+          echo "juice shop did not come up in time"; exit 1
+
+      # rules_file sets which alerts FAIL vs WARN vs IGNORE (see .zap/rules.tsv).
+      # -I means warnings report but don't break the build, so only the alerts
+      # marked FAIL (the high-severity ones) block it.
+      - name: zap baseline scan
+        uses: zaproxy/action-baseline@v0.14.0
+        with:
+          target: http://localhost:3000
+          rules_file_name: .zap/rules.tsv
+          cmd_options: '-I'
+          fail_action: true
+          allow_issue_writing: false
+
+  # one required check to protect the branch with: green only if both scans pass.
+  gate:
+    name: security gate
+    needs: [semgrep, zap]
+    runs-on: ubuntu-latest
+    if: always()
+    steps:
+      - name: check scan results
+        run: |
+          echo "semgrep: ${{ needs.semgrep.result }}"
+          echo "zap:     ${{ needs.zap.result }}"
+          if [ "${{ needs.semgrep.result }}" != "success" ] || [ "${{ needs.zap.result }}" != "success" ]; then
+            echo "security gate failed"
+            exit 1
+          fi
+          echo "security gate passed"

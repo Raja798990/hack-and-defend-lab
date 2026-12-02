@@ -1,0 +1,23 @@
+# ZAP baseline alert policy. one rule per line, tab separated:
+#   <pluginId>	<WARN|FAIL|IGNORE>	<comment>
+# FAIL blocks the build, WARN reports only, IGNORE hides noise.
+# ids: https://www.zaproxy.org/docs/alerts/
+# the baseline is a passive scan, so these are header/misconfig alerts
+# (OWASP A05 Security Misconfiguration), not the injection bugs in findings.md
+# (those are caught by semgrep, and by a full active scan - see docs/ci-security.md).
+
+# high severity -> block the build
+90022	FAIL	Application Error Disclosure (leaks stack traces / db errors)
+10038	FAIL	Content Security Policy header not set
+10020	FAIL	Missing Anti-clickjacking header (X-Frame-Options / CSP frame-ancestors)
+
+# worth knowing but not a build blocker
+10021	WARN	X-Content-Type-Options header missing
+10063	WARN	Permissions-Policy header not set
+10202	WARN	Absence of anti-CSRF tokens
+
+# noise on a local dev instance -> ignore
+10096	IGNORE	Timestamp disclosure
+10027	IGNORE	Information disclosure - suspicious comments
+10015	IGNORE	Re-examine cache-control directives
+10049	IGNORE	Non-cacheable content
