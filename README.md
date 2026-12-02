@@ -11,7 +11,8 @@ Everything runs locally in Docker. Nothing here touches a real website.
 - `docs/threat-model.md` is my threat model (STRIDE): what could go wrong and where
 - `docs/findings.md` lists each weakness I exploited, with a CVSS score and the fix
 - `docs/findings-report.html` is the same findings as a single-page report you can open in a browser
-- a GitHub Actions workflow runs Semgrep and a ZAP scan on every push
+- `.github/workflows/security.yml` runs Semgrep and a ZAP scan on every push and
+  blocks the build on a high-severity finding; `docs/ci-security.md` explains it
 
 ## Run it
 

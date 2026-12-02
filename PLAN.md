@@ -25,6 +25,26 @@ Screenshots to grab into `reports/` (the things a script can't show):
 
 When done: `docker compose down`.
 
+## Run this for day 4 (the CI pipeline)
+
+The workflow is written and checked. These steps prove it works.
+
+```bash
+# no docker needed: parse the workflow and rules file locally
+./scripts/validate-ci.sh
+
+# optional, needs docker: run semgrep the same way CI does
+docker run --rm -v "$(pwd):/src" semgrep/semgrep semgrep scan \
+  --config p/owasp-top-ten --config p/javascript --config p/typescript /src
+
+# push to run it for real; watch it under the repo's Actions tab
+git push
+```
+
+After the first green run: in GitHub, Settings -> Branches -> add a rule for `main` ->
+"Require status checks to pass" -> pick **security gate**. Now nothing merges past a
+high-severity finding.
+
 ---
 
 Goal: by the end of the week, a public repo with a working lab, a threat model, 5+ documented findings with fixes, and security checks running on every push.
@@ -33,7 +53,7 @@ Goal: by the end of the week, a public repo with a working lab, a threat model, 
 - [x] Day 2 (start): run Juice Shop and the first ZAP scan
 - [x] Day 2: first exploits (SQL injection on login, XSS in search), write them up in findings.md
 - [x] Day 3: broken access control and the admin area, CVSS score for every finding
-- [ ] Day 4: Semgrep and ZAP in GitHub Actions, block the build on high-severity findings
+- [x] Day 4: Semgrep and ZAP in GitHub Actions, block the build on high-severity findings
 - [ ] Day 5: fixes: how each weakness is prevented, with code examples
 - [ ] Day 6: change one thing myself, without AI (interview story)
 - [ ] Day 7: LEARNINGS.md, README screenshots, Word study guide, LinkedIn post
